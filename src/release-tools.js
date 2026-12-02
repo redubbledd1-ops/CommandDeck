@@ -59,8 +59,9 @@
   }
 
   // ── Het projecttype herkennen ───────────────────────────────────────────────
-  // `bestanden`: { pkg, pubspec, manifest } — de geparste package.json, de
-  // tekst van pubspec.yaml en de geparste manifest.json (of null).
+  // `bestanden`: { pkg, pubspec, manifest, csproj } — de geparste package.json,
+  // de tekst van pubspec.yaml, de geparste manifest.json en de tekst van een
+  // gevonden .csproj-bestand (elk of null).
 
   function detecteerType(bestanden) {
     const b = bestanden || {}
@@ -69,17 +70,27 @@
     if (pkg && ('electron' in deps || 'electron-builder' in deps)) return 'electron'
     if (typeof b.pubspec === 'string' && /^\s*flutter\s*:/m.test(b.pubspec) && /sdk\s*:\s*flutter/.test(b.pubspec)) return 'flutter'
     if (b.manifest && typeof b.manifest === 'object' && b.manifest.manifest_version) return 'extensie'
+    if (typeof b.csproj === 'string' && /<Project\b/i.test(b.csproj)) return 'dotnet'
     if (pkg) return 'node'
     return 'onbekend'
   }
 
-  // Waar de versie van dit type staat.
+  // Waar de versie van dit type staat. Voor 'dotnet' is dit geen vaste naam
+  // (het .csproj-bestand kan overal in de map staan) — die kant wordt apart
+  // doorgegeven aan bouwStappen als `versieBestand`.
   const VERSIE_BESTAND = {
     electron: 'package.json',
     node: 'package.json',
     flutter: 'pubspec.yaml',
     extensie: 'manifest.json',
   }
+
+  const CSPROJ_VERSIE_RE = /(<Version>)[^<]*(<\/Version>)/
+  // Herkent zowel een los #define AppVersion/MyAppVersion (Inno Setup) als
+  // JSON/YAML "version" — gebruikt door zetVersieOveral voor een extra
+  // bestand waarvan het projecttype niet bekend (of niet relevant) is, zoals
+  // een .iss-script naast een .csproj.
+  const INNO_VERSIE_RE = /(#define\s+(?:My)?AppVersion\s+")[^"]*(")/i
 
   function leesVersie(type, bestanden) {
     const b = bestanden || {}
@@ -89,6 +100,10 @@
       return m ? m[1] : null
     }
     if (type === 'extensie') return b.manifest && b.manifest.version ? String(b.manifest.version) : null
+    if (type === 'dotnet') {
+      const m = /<Version>([^<]*)<\/Version>/.exec(b.csproj || '')
+      return m ? m[1] : null
+    }
     return null
   }
 
@@ -104,6 +119,24 @@
       const re = /("version"\s*:\s*")[^"]*(")/
       return re.test(tekst) ? tekst.replace(re, (_, a, b) => a + nieuw + b) : null
     }
+    if (type === 'dotnet') {
+      return CSPROJ_VERSIE_RE.test(tekst) ? tekst.replace(CSPROJ_VERSIE_RE, (_, a, b) => a + nieuw + b) : null
+    }
+    return null
+  }
+
+  // Zet de versie in een bestand waarvan het projecttype niet (of niet
+  // relevant) is — bv. een los Inno Setup .iss-script naast een .csproj, of
+  // een package-lock.json naast een package.json van een ander type. Probeert
+  // elk bekend formaat op volgorde en gebruikt de eerste match.
+  function zetVersieOveral(tekst, nieuw) {
+    if (!geldigeVersie(nieuw) || typeof tekst !== 'string') return null
+    if (CSPROJ_VERSIE_RE.test(tekst)) return tekst.replace(CSPROJ_VERSIE_RE, (_, a, b) => a + nieuw + b)
+    if (INNO_VERSIE_RE.test(tekst)) return tekst.replace(INNO_VERSIE_RE, (_, a, b) => a + nieuw + b)
+    const json = /("version"\s*:\s*")[^"]*(")/
+    if (json.test(tekst)) return tekst.replace(json, (_, a, b) => a + nieuw + b)
+    const yaml = /^(version\s*:\s*)[^\s#]+/m
+    if (yaml.test(tekst)) return tekst.replace(yaml, (_, vooraf) => vooraf + nieuw)
     return null
   }
 
@@ -221,14 +254,24 @@
   // met `tokenNodig` krijgen het GitHub-token van `gh auth token` mee in hun
   // omgeving; dat token komt nooit in een commando of in de uitvoer.
 
-  const HEEFT_BOUWEN = ['electron', 'flutter']
+  const HEEFT_BOUWEN = ['electron', 'flutter', 'dotnet']
 
-  function bouwStappen({ type, nieuw, versieBestanden = [], notesPad, bouwen = true } = {}) {
+  function bouwStappen({
+    type, nieuw, versieBestanden = [], notesPad, bouwen = true,
+    // 'dotnet' heeft geen vaste naam voor zijn versiebestand (het .csproj kan
+    // overal staan) — die komt hier los binnen in plaats van via
+    // VERSIE_BESTAND[type]. `extraVersieBestanden` zijn bestanden die met de
+    // generieke zetVersieOveral worden bijgewerkt, bv. een .iss naast het
+    // .csproj — hun type hoeft niet bekend te zijn.
+    versieBestand, extraVersieBestanden = [],
+    publishRid = 'win-x64', publishDir, issPad, isccPad,
+  } = {}) {
     if (!geldigeVersie(nieuw)) return []
     const kaal = kaleVersie(nieuw)
     const tag = tagNaam(nieuw)
     const stappen = []
-    const heeftVersieBestand = !!VERSIE_BESTAND[type]
+    const bestandVoorVersie = versieBestand || VERSIE_BESTAND[type]
+    const heeftVersieBestand = !!bestandVoorVersie
 
     if (heeftVersieBestand) {
       if (type === 'electron' || type === 'node') {
@@ -236,9 +279,13 @@
           cmd: `npm version ${nieuw} --no-git-tag-version --ignore-scripts` })
       } else {
         stappen.push({ id: 'versie', label: `versie ophogen naar ${nieuw}`,
-          intern: { actie: 'schrijfVersie', bestand: VERSIE_BESTAND[type], type, nieuw } })
+          intern: { actie: 'schrijfVersie', bestand: bestandVoorVersie, type, nieuw } })
       }
-      const bestanden = versieBestanden.length ? versieBestanden : [VERSIE_BESTAND[type]]
+      extraVersieBestanden.forEach((f, i) => {
+        stappen.push({ id: `versieExtra${i}`, label: `versie bijwerken in ${f}`,
+          intern: { actie: 'schrijfVersieOveral', bestand: f, nieuw } })
+      })
+      const bestanden = versieBestanden.length ? versieBestanden : [bestandVoorVersie, ...extraVersieBestanden]
       stappen.push({ id: 'add', label: 'versiebestand klaarzetten',
         cmd: `git add -- ${bestanden.map(f => `"${f}"`).join(' ')}` })
       stappen.push({ id: 'commit', label: `commit "${kaal}"`, cmd: `git commit -m "${kaal}"` })
@@ -261,6 +308,22 @@
       stappen.push({ id: 'bouw', label: 'apk bouwen', cmd: 'flutter build apk --release' })
       stappen.push({ id: 'upload', label: 'apk uploaden', tokenNodig: true,
         cmd: `gh release upload ${tag} "build\\app\\outputs\\flutter-apk\\app-release.apk" --clobber` })
+    } else if (bouwen && type === 'dotnet') {
+      stappen.push({ id: 'bouw', label: 'publiceren (dotnet publish)',
+        cmd: `dotnet publish "${bestandVoorVersie}" -c Release -r ${publishRid} --self-contained true -o "${publishDir || 'bin\\Release\\publish'}"` })
+      // Alleen een geldige volgende stap als er ook echt een Inno Setup-script
+      // is: zonder .iss is er niets te installeren, en zonder ISCC.exe kan dat
+      // script niet gecompileerd worden — in dat laatste geval mag de release
+      // niet stilletjes zonder installer online blijven staan (zie
+      // TERUG_NAAR_CONCEPT), dus de stap faalt met een duidelijke reden in
+      // plaats van zichzelf over te slaan.
+      if (issPad) {
+        stappen.push(isccPad
+          ? { id: 'installer', label: 'installer bouwen en uploaden (Inno Setup)', tokenNodig: true,
+              intern: { actie: 'innoBouwEnUpload', issPad, isccPad, tag } }
+          : { id: 'installer', label: 'installer bouwen en uploaden (Inno Setup)',
+              intern: { actie: 'faal', bericht: 'ISCC.exe (Inno Setup) niet gevonden. Installeer Inno Setup 6 of zet ISCC.exe op PATH.' } })
+      }
     }
     return stappen
   }
@@ -272,7 +335,7 @@
   // updater) tot hij compleet is.
   const conceptCommando = (tag) => `gh release edit ${tag} --draft`
   const publiceerCommando = (tag) => `gh release edit ${tag} --draft=false --latest`
-  const TERUG_NAAR_CONCEPT = ['bouw', 'upload', 'controle']
+  const TERUG_NAAR_CONCEPT = ['bouw', 'upload', 'controle', 'installer']
 
   // Wat je moet weten als een stap faalt: wat er al wel gebeurd is, en wat je
   // zelf nog kunt doen. De release is geen transactie; vanaf de push staat de
@@ -302,7 +365,7 @@
   return {
     SOORTEN, HOOFD_BRANCHES, HEEFT_BOUWEN, VERSIE_BESTAND,
     parseVersie, geldigeVersie, kaleVersie, tagNaam, verhoogVersie,
-    detecteerType, leesVersie, zetVersieInTekst,
+    detecteerType, leesVersie, zetVersieInTekst, zetVersieOveral,
     isRuis, changelogConcept,
     githubRepoUitUrl, electronGereedheid, updatesMogelijk,
     blokkades, bouwStappen, afmaakTip,

@@ -26,6 +26,8 @@ is('flutter', R.detecteerType({ pubspec: 'name: x\ndependencies:\n  flutter:\n  
 is('extensie', R.detecteerType({ manifest: { manifest_version: 3, version: '1.0.0' } }), 'extensie')
 is('onbekend', R.detecteerType({}), 'onbekend')
 is('electron wint van flutter-achtige tekst', R.detecteerType({ pkg: { devDependencies: { electron: '1' } }, pubspec: 'flutter:\n sdk: flutter' }), 'electron')
+is('dotnet via csproj', R.detecteerType({ csproj: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>' }), 'dotnet')
+is('geen csproj-inhoud blijft onbekend', R.detecteerType({ csproj: 'niet echt een project' }), 'onbekend')
 
 // ── versie lezen en schrijven ────────────────────────────────────────────────
 is('versie uit package.json', R.leesVersie('electron', { pkg: { version: '1.0.12' } }), '1.0.12')
@@ -37,6 +39,22 @@ is('manifest schrijven laat opmaak staan',
   '{\n  "name": "x",\n  "version": "1.0.1",\n  "manifest_version": 3\n}')
 is('schrijven weigert rare versie', R.zetVersieInTekst('flutter', 'version: 1.0.0', '1.0.0; rm'), null)
 is('schrijven zonder versieregel geeft null', R.zetVersieInTekst('flutter', 'name: a', '1.0.1'), null)
+is('versie uit csproj', R.leesVersie('dotnet', { csproj: '<Project><PropertyGroup><Version>1.43.0</Version></PropertyGroup></Project>' }), '1.43.0')
+is('csproj schrijven laat opmaak staan',
+  R.zetVersieInTekst('dotnet', '<Project>\n  <PropertyGroup>\n    <Version>1.43.0</Version>\n  </PropertyGroup>\n</Project>', '1.44.0'),
+  '<Project>\n  <PropertyGroup>\n    <Version>1.44.0</Version>\n  </PropertyGroup>\n</Project>')
+
+// ── zetVersieOveral: extra bestand, type los van het project (bv. een .iss) ──
+is('zetVersieOveral: Inno Setup #define MyAppVersion',
+  R.zetVersieOveral('#define MyAppVersion "1.43.0"\n#define MyAppName "X"', '1.44.0'),
+  '#define MyAppVersion "1.44.0"\n#define MyAppName "X"')
+is('zetVersieOveral: Inno Setup #define AppVersion (zonder My-prefix)',
+  R.zetVersieOveral('#define AppVersion "1.43.0"', '1.44.0'), '#define AppVersion "1.44.0"')
+is('zetVersieOveral: csproj wint als eerste match', R.zetVersieOveral('<Version>1.0.0</Version>', '1.0.1'), '<Version>1.0.1</Version>')
+is('zetVersieOveral: json-fallback', R.zetVersieOveral('{"version":"1.0.0"}', '1.0.1'), '{"version":"1.0.1"}')
+is('zetVersieOveral: yaml-fallback', R.zetVersieOveral('version: 1.0.0\n', '1.0.1'), 'version: 1.0.1\n')
+is('zetVersieOveral: niets herkend geeft null', R.zetVersieOveral('geen versie hier', '1.0.1'), null)
+is('zetVersieOveral: rare versie geeft null', R.zetVersieOveral('version: 1.0.0', '1.0; rm'), null)
 
 // ── changelog ────────────────────────────────────────────────────────────────
 is('changelog laat ruis weg',
@@ -100,8 +118,33 @@ t('flutter: tag zonder buildnummer', fl.find(s => s.id === 'tag').cmd === 'git t
 t('flutter: versie intern geschreven', fl[0].intern && fl[0].intern.bestand === 'pubspec.yaml' && fl[0].intern.nieuw === '1.2.4+5')
 is('onbekend type: alleen tag en release', R.bouwStappen({ type: 'onbekend', nieuw: '0.1.0', notesPad: 'x' }).map(s => s.id), ['tag', 'push', 'release'])
 is('ongeldige versie geeft geen stappen', R.bouwStappen({ type: 'electron', nieuw: '1.0; calc', notesPad: 'x' }), [])
+
+// ── dotnet-stappen ───────────────────────────────────────────────────────────
+const dn = R.bouwStappen({
+  type: 'dotnet', nieuw: '1.44.0', notesPad: 'x',
+  versieBestand: 'App\\App.csproj', extraVersieBestanden: ['installer\\App.iss'],
+  publishDir: 'C:\\pub', issPad: 'C:\\repo\\installer\\App.iss', isccPad: 'C:\\Inno\\ISCC.exe',
+})
+is('dotnet-stappen', dn.map(s => s.id), ['versie', 'versieExtra0', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'installer'])
+t('dotnet: versie intern geschreven naar het csproj', dn[0].intern && dn[0].intern.bestand === 'App\\App.csproj' && dn[0].intern.type === 'dotnet')
+t('dotnet: extra bestand via schrijfVersieOveral (geen type)', dn[1].intern.actie === 'schrijfVersieOveral' && dn[1].intern.bestand === 'installer\\App.iss')
+t('dotnet: beide bestanden toegevoegd', dn.find(s => s.id === 'add').cmd === 'git add -- "App\\App.csproj" "installer\\App.iss"')
+t('dotnet: publish gebruikt het csproj en de publishDir', dn.find(s => s.id === 'bouw').cmd.includes('"App\\App.csproj"') && dn.find(s => s.id === 'bouw').cmd.includes('"C:\\pub"'))
+t('dotnet: installer bouwen en uploaden krijgt token en de juiste paden',
+  dn.find(s => s.id === 'installer').tokenNodig === true &&
+  dn.find(s => s.id === 'installer').intern.issPad === 'C:\\repo\\installer\\App.iss' &&
+  dn.find(s => s.id === 'installer').intern.isccPad === 'C:\\Inno\\ISCC.exe')
+is('dotnet zonder .iss: geen installer-stap',
+  R.bouwStappen({ type: 'dotnet', nieuw: '1.0.0', notesPad: 'x', versieBestand: 'App.csproj' }).map(s => s.id),
+  ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw'])
+t('dotnet: .iss zonder ISCC.exe faalt duidelijk in plaats van de stap over te slaan',
+  R.bouwStappen({ type: 'dotnet', nieuw: '1.0.0', notesPad: 'x', versieBestand: 'App.csproj', issPad: 'App.iss', isccPad: null })
+    .find(s => s.id === 'installer').intern.actie === 'faal')
+t('dotnet hoort bij HEEFT_BOUWEN', R.HEEFT_BOUWEN.includes('dotnet'))
+t('installer-stap gaat terug naar concept bij mislukken', R.TERUG_NAAR_CONCEPT.includes('installer'))
+
 t('geen enkel commando bevat een bron buiten de whitelist',
-  cmds([...el, ...fl]).every(c => /^(npm version|git |gh release|npx electron-builder|flutter build|\[intern\])/.test(c)))
+  cmds([...el, ...fl, ...dn]).every(c => /^(npm version|git |gh release|npx electron-builder|flutter build|dotnet publish|\[intern\])/.test(c)))
 
 // ── tips bij een mislukte stap ───────────────────────────────────────────────
 t('tip bij mislukte push noemt de lokale tag', R.afmaakTip(el, 'push').includes('v1.0.13') && R.afmaakTip(el, 'push').includes('git push --follow-tags'))

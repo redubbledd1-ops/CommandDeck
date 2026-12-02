@@ -5173,6 +5173,76 @@ function leesTekstBestand(p) {
   try { return fs.readFileSync(p, 'utf8') } catch { return null }
 }
 
+// Zoekt het eerste bestand met één van de gegeven extensies, een beperkte
+// diepte in (een .csproj/.iss staat meestal in de rootmap of één map erin,
+// nooit in bin/obj/node_modules/.git — die worden overgeslagen zodat dit ook
+// in een grote repo snel blijft). Geeft per extensie het eerste gevonden pad.
+const RELEASE_ZOEK_OVERSLAAN = new Set(['bin', 'obj', 'node_modules', '.git', 'dist', 'build'])
+function zoekEersteBestanden(dir, extensies, maxDiepte = 3) {
+  const gevonden = {}
+  const wachtend = extensies.length
+  const stapel = [{ map: dir, diepte: 0 }]
+  while (stapel.length && Object.keys(gevonden).length < wachtend) {
+    const { map, diepte } = stapel.shift()
+    let entries
+    try { entries = fs.readdirSync(map, { withFileTypes: true }) } catch { continue }
+    for (const e of entries) {
+      if (e.isDirectory()) {
+        if (diepte < maxDiepte && !RELEASE_ZOEK_OVERSLAAN.has(e.name) && !e.name.startsWith('.')) {
+          stapel.push({ map: path.join(map, e.name), diepte: diepte + 1 })
+        }
+        continue
+      }
+      const ext = path.extname(e.name).toLowerCase()
+      if (extensies.includes(ext) && !gevonden[ext]) gevonden[ext] = path.join(map, e.name)
+    }
+  }
+  return gevonden
+}
+
+// ISCC.exe (Inno Setup Compiler) staat niet standaard op PATH. Eerst PATH
+// proberen (where), dan de twee gebruikelijke installatiemappen.
+let isccPadCache
+async function vindIscc() {
+  if (isccPadCache !== undefined) return isccPadCache
+  const viaPath = await execFileAsync('where', ['ISCC.exe'], { timeout: 5000 })
+  if (!viaPath.fout && viaPath.uit.trim()) return (isccPadCache = viaPath.uit.trim().split(/\r?\n/)[0])
+  const kandidaten = [
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Inno Setup 6', 'ISCC.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Inno Setup 6', 'ISCC.exe'),
+  ]
+  for (const k of kandidaten) if (k && fs.existsSync(k)) return (isccPadCache = k)
+  return (isccPadCache = null)
+}
+
+// Leest OutputDir= en OutputBaseFilename= uit een .iss-script (de eenvoudige,
+// niet-macro-vorm — exact wat Inno Setup's eigen sjabloon en DropUninstaller's
+// script gebruiken) om straks de zojuist gebouwde installer terug te vinden.
+function leesIssUitvoer(issPad, issTekst) {
+  const dirM = /^OutputDir\s*=\s*(.+)$/im.exec(issTekst || '')
+  const map = path.resolve(path.dirname(issPad), (dirM ? dirM[1] : 'Output').trim())
+  // Een eventuele #define <Iets>PublishDir "..." is waar het script de dotnet
+  // publish-uitvoer verwacht (zie DropUninstaller.iss) — die kant publishen we
+  // dan ook naar, anders compileert ISCC straks tegen een lege of oude map.
+  const pubM = /#define\s+\w*PublishDir\s+"([^"]+)"/i.exec(issTekst || '')
+  const publishDir = pubM ? path.resolve(path.dirname(issPad), pubM[1]) : null
+  return { map, publishDir }
+}
+
+// De nieuwste bestanden met deze extensie in een map — "nieuwste" in plaats
+// van een exacte naam voorspellen, want OutputBaseFilename kan letterlijke
+// tekst zijn die we niet 1-op-1 willen naparsen.
+function nieuwsteBestand(map, ext) {
+  try {
+    const namen = fs.readdirSync(map).filter(n => n.toLowerCase().endsWith(ext))
+    if (!namen.length) return null
+    const met = namen.map(n => { const p = path.join(map, n); return { p, t: fs.statSync(p).mtimeMs } })
+    met.sort((a, b) => b.t - a.t)
+    return met[0].p
+  } catch { return null }
+}
+
 // Gebruikt de code van de app electron-updater? We kijken alleen naar de
 // .js-bestanden naast het hoofdbestand; dat is waar zoiets in staat.
 function gebruiktElectronUpdater(dir, pkg) {
@@ -5241,7 +5311,18 @@ async function releaseInfo(dir) {
   const pkg = leesJsonBestand(path.join(dir, 'package.json'))
   const pubspec = leesTekstBestand(path.join(dir, 'pubspec.yaml'))
   const manifest = leesJsonBestand(path.join(dir, 'manifest.json'))
-  const bestanden = { pkg, pubspec, manifest }
+
+  // Geen van de vaste bestandsnamen gevonden: pas dan de map doorzoeken naar
+  // een .csproj (.NET) — dat voorkomt de extra schijf-I/O voor elk ander
+  // projecttype, dat al via een vaste naam bekend is.
+  let csprojPad = null, csprojTekst = null, issPad = null, issTekst = null
+  if (!pkg && !pubspec && !manifest) {
+    const gevonden = zoekEersteBestanden(dir, ['.csproj', '.iss'])
+    if (gevonden['.csproj']) { csprojPad = gevonden['.csproj']; csprojTekst = leesTekstBestand(csprojPad) }
+    if (gevonden['.iss']) { issPad = gevonden['.iss']; issTekst = leesTekstBestand(issPad) }
+  }
+
+  const bestanden = { pkg, pubspec, manifest, csproj: csprojTekst }
   info.type = ReleaseTools.detecteerType(bestanden)
   info.naam = (pkg && (pkg.productName || pkg.name)) || path.basename(dir)
 
@@ -5250,10 +5331,25 @@ async function releaseInfo(dir) {
   info.versie = versie || '0.0.0'
   info.versieBekend = !!versie
 
-  const vb = ReleaseTools.VERSIE_BESTAND[info.type]
-  info.versieBestanden = vb ? [vb] : []
-  if ((info.type === 'electron' || info.type === 'node') && fs.existsSync(path.join(dir, 'package-lock.json'))) {
-    info.versieBestanden.push('package-lock.json')
+  if (info.type === 'dotnet') {
+    info.versieBestand = path.relative(dir, csprojPad)
+    info.versieBestanden = [info.versieBestand]
+    // Een .iss hoort alleen mee als hij ook echt een AppVersion/MyAppVersion
+    // definieert — anders zou zetVersieOveral hem straks als "geen versieregel
+    // gevonden" laten mislukken voor niets.
+    if (issPad && /#define\s+(?:My)?AppVersion\s+"/i.test(issTekst || '')) {
+      info.issPad = path.relative(dir, issPad)
+      info.versieBestanden.push(info.issPad)
+      const uitvoer = leesIssUitvoer(issPad, issTekst)
+      info.issUitvoerMap = uitvoer.map
+      info.issPublishDir = uitvoer.publishDir
+    }
+  } else {
+    const vb = ReleaseTools.VERSIE_BESTAND[info.type]
+    info.versieBestanden = vb ? [vb] : []
+    if ((info.type === 'electron' || info.type === 'node') && fs.existsSync(path.join(dir, 'package-lock.json'))) {
+      info.versieBestanden.push('package-lock.json')
+    }
   }
   info.bouwt = ReleaseTools.HEEFT_BOUWEN.includes(info.type)
 
@@ -5299,8 +5395,17 @@ ipcMain.handle('release:run', async (_, { projectId, dir, soort, notes, bouwen }
     const notesPad = path.join(app.getPath('userData'), 'release-notes.md')
     fs.writeFileSync(notesPad, String(notes || '').trim() || `Release ${ReleaseTools.kaleVersie(nieuw)}`, 'utf8')
 
+    const isDotnet = info.type === 'dotnet'
+    const isccPad = isDotnet && info.issPad ? await vindIscc() : null
     const stappen = ReleaseTools.bouwStappen({
       type: info.type, nieuw, versieBestanden: info.versieBestanden, notesPad, bouwen: bouwen !== false,
+      ...(isDotnet ? {
+        versieBestand: info.versieBestand,
+        extraVersieBestanden: info.issPad ? [info.issPad] : [],
+        publishDir: info.issPublishDir,
+        issPad: info.issPad ? path.join(dir, info.issPad) : undefined,
+        isccPad,
+      } : {}),
     })
     if (!stappen.length) return { ok: false, reden: 'geenStappen' }
 
@@ -5326,6 +5431,34 @@ ipcMain.handle('release:run', async (_, { projectId, dir, soort, notes, bouwen }
         if (ls.fout) sendOutput(projectId, 'err', `Kon de release niet bekijken: ${(ls.stderr || ls.fout.message || '').trim()}`)
         else if (mist.length) sendOutput(projectId, 'err', `Op de release ontbreekt: ${mist.join(', ')}`)
         else { sendOutput(projectId, 'ok', `✓ ${stap.intern.verwacht.join(', ')} staat online`); gelukt = true }
+      } else if (stap.intern && stap.intern.actie === 'faal') {
+        // Een vooraf bekende reden dat deze stap niet eens geprobeerd kan
+        // worden (bv. ISCC.exe ontbreekt) — meteen duidelijk, in plaats van
+        // een cryptische fout van een commando dat toch zou mislukken.
+        sendOutput(projectId, 'err', stap.intern.bericht)
+      } else if (stap.intern && stap.intern.actie === 'innoBouwEnUpload') {
+        const compileer = await execFileAsync(stap.intern.isccPad, [stap.intern.issPad], { cwd: dir, timeout: 180000 })
+        if (compileer.fout) {
+          sendOutput(projectId, 'err', `ISCC.exe mislukt: ${(compileer.stderr || compileer.fout.message || '').trim()}`)
+        } else {
+          sendOutput(projectId, 'out', compileer.uit.trim())
+          const exe = info.issUitvoerMap ? nieuwsteBestand(info.issUitvoerMap, '.exe') : null
+          if (!exe) sendOutput(projectId, 'err', `Geen .exe gevonden in ${info.issUitvoerMap || '(onbekende map)'} na het compileren.`)
+          else {
+            const up = await execFileAsync('gh', ['release', 'upload', stap.intern.tag, exe, '--clobber'],
+              { cwd: dir, env: childEnv({ GH_TOKEN: token }), timeout: 180000 })
+            if (up.fout) sendOutput(projectId, 'err', `gh release upload mislukt: ${(up.stderr || up.fout.message || '').trim()}`)
+            else { sendOutput(projectId, 'ok', `✓ ${path.basename(exe)} geüpload`); gelukt = true }
+          }
+        }
+      } else if (stap.intern && stap.intern.actie === 'schrijfVersieOveral') {
+        try {
+          const pad = path.join(dir, stap.intern.bestand)
+          const tekst = fs.readFileSync(pad, 'utf8')
+          const nieuweTekst = ReleaseTools.zetVersieOveral(tekst, stap.intern.nieuw)
+          if (nieuweTekst === null) sendOutput(projectId, 'err', `Geen versieregel gevonden in ${stap.intern.bestand}`)
+          else { fs.writeFileSync(pad, nieuweTekst, 'utf8'); sendOutput(projectId, 'ok', `✓ ${stap.intern.bestand} → ${stap.intern.nieuw}`); gelukt = true }
+        } catch (e) { sendOutput(projectId, 'err', `Fout: ${e.message}`) }
       } else if (stap.intern) {
         try {
           const pad = path.join(dir, stap.intern.bestand)
