@@ -292,8 +292,16 @@
     }
     stappen.push({ id: 'tag', label: `tag ${tag}`, cmd: `git tag -a ${tag} -m "${tag}"` })
     stappen.push({ id: 'push', label: 'pushen naar GitHub', cmd: 'git push --follow-tags' })
-    stappen.push({ id: 'release', label: `GitHub Release ${tag} aanmaken`, tokenNodig: true,
-      cmd: `gh release create ${tag} --verify-tag --title "${kaal}" --notes-file "${notesPad}"` })
+    // Komt er na 'release' nog een stap die echt een bestand uploadt, dan
+    // maken we de release eerst als concept aan en publiceren hem pas als
+    // allerlaatste stap. Zonder dat staat de release meteen live zonder
+    // installer/asset, en ziet elke updatecheck die net in dat gat valt geen
+    // bestand — en dus geen update, terwijl de release zelf al "nieuwste" is.
+    // Voor dotnet zonder .iss is er geen enkele uploadstap (zie onder), dus
+    // daar zou concept+publiceren alleen een lege release blijvend verbergen.
+    const heeftNaBouwFase = bouwen && (type === 'electron' || type === 'flutter' || (type === 'dotnet' && !!issPad))
+    stappen.push({ id: 'release', label: `GitHub Release ${tag} aanmaken${heeftNaBouwFase ? ' (als concept)' : ''}`, tokenNodig: true,
+      cmd: `gh release create ${tag} --verify-tag --title "${kaal}" --notes-file "${notesPad}"${heeftNaBouwFase ? ' --draft' : ''}` })
 
     if (bouwen && type === 'electron') {
       stappen.push({ id: 'bouw', label: 'bouwen en uploaden (electron-builder)', tokenNodig: true,
@@ -324,6 +332,10 @@
           : { id: 'installer', label: 'installer bouwen en uploaden (Inno Setup)',
               intern: { actie: 'faal', bericht: 'ISCC.exe (Inno Setup) niet gevonden. Installeer Inno Setup 6 of zet ISCC.exe op PATH.' } })
       }
+    }
+    if (heeftNaBouwFase) {
+      stappen.push({ id: 'publiceer', label: `release ${tag} publiceren`, tokenNodig: true,
+        cmd: publiceerCommando(tag) })
     }
     return stappen
   }

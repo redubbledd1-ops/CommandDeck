@@ -106,14 +106,17 @@ is('ontbrekende dependencies houden de release tegen', ids({ ...prima, ontbreekt
 // ── stappen ──────────────────────────────────────────────────────────────────
 const cmds = (s) => s.map(x => x.cmd || '[intern]')
 const el = R.bouwStappen({ type: 'electron', nieuw: '1.0.13', versieBestanden: ['package.json', 'package-lock.json'], notesPad: 'C:\\tmp\\n.md' })
-is('electron-stappen', el.map(s => s.id), ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'controle'])
+is('electron-stappen', el.map(s => s.id), ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'controle', 'publiceer'])
 t('electron: npm version zonder hooks en zonder eigen tag', el[0].cmd === 'npm version 1.0.13 --no-git-tag-version --ignore-scripts')
 t('electron: beide bestanden toegevoegd', el[1].cmd === 'git add -- "package.json" "package-lock.json"')
 t('electron: bouwen krijgt token', el.find(s => s.id === 'bouw').tokenNodig === true)
 t('electron: release via bestand, niet via tekst', el.find(s => s.id === 'release').cmd.includes('--notes-file "C:\\tmp\\n.md"'))
+t('electron: release wordt als concept aangemaakt zodat hij niet zonder asset live staat', el.find(s => s.id === 'release').cmd.includes('--draft'))
+t('electron: publiceerstap krijgt token en het juiste commando', el.find(s => s.id === 'publiceer').tokenNodig === true && el.find(s => s.id === 'publiceer').cmd === 'gh release edit v1.0.13 --draft=false --latest')
 is('electron zonder bouwen', R.bouwStappen({ type: 'electron', nieuw: '1.0.13', notesPad: 'x', bouwen: false }).map(s => s.id), ['versie', 'add', 'commit', 'tag', 'push', 'release'])
+t('electron zonder bouwen: release meteen live, niets om op te wachten', !R.bouwStappen({ type: 'electron', nieuw: '1.0.13', notesPad: 'x', bouwen: false }).find(s => s.id === 'release').cmd.includes('--draft'))
 const fl = R.bouwStappen({ type: 'flutter', nieuw: '1.2.4+5', notesPad: 'x' })
-is('flutter-stappen', fl.map(s => s.id), ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'upload'])
+is('flutter-stappen', fl.map(s => s.id), ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'upload', 'publiceer'])
 t('flutter: tag zonder buildnummer', fl.find(s => s.id === 'tag').cmd === 'git tag -a v1.2.4 -m "v1.2.4"')
 t('flutter: versie intern geschreven', fl[0].intern && fl[0].intern.bestand === 'pubspec.yaml' && fl[0].intern.nieuw === '1.2.4+5')
 is('onbekend type: alleen tag en release', R.bouwStappen({ type: 'onbekend', nieuw: '0.1.0', notesPad: 'x' }).map(s => s.id), ['tag', 'push', 'release'])
@@ -125,7 +128,8 @@ const dn = R.bouwStappen({
   versieBestand: 'App\\App.csproj', extraVersieBestanden: ['installer\\App.iss'],
   publishDir: 'C:\\pub', issPad: 'C:\\repo\\installer\\App.iss', isccPad: 'C:\\Inno\\ISCC.exe',
 })
-is('dotnet-stappen', dn.map(s => s.id), ['versie', 'versieExtra0', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'installer'])
+is('dotnet-stappen', dn.map(s => s.id), ['versie', 'versieExtra0', 'add', 'commit', 'tag', 'push', 'release', 'bouw', 'installer', 'publiceer'])
+t('dotnet: release wordt als concept aangemaakt zodat hij niet zonder installer live staat', dn.find(s => s.id === 'release').cmd.includes('--draft'))
 t('dotnet: versie intern geschreven naar het csproj', dn[0].intern && dn[0].intern.bestand === 'App\\App.csproj' && dn[0].intern.type === 'dotnet')
 t('dotnet: extra bestand via schrijfVersieOveral (geen type)', dn[1].intern.actie === 'schrijfVersieOveral' && dn[1].intern.bestand === 'installer\\App.iss')
 t('dotnet: beide bestanden toegevoegd', dn.find(s => s.id === 'add').cmd === 'git add -- "App\\App.csproj" "installer\\App.iss"')
@@ -134,9 +138,10 @@ t('dotnet: installer bouwen en uploaden krijgt token en de juiste paden',
   dn.find(s => s.id === 'installer').tokenNodig === true &&
   dn.find(s => s.id === 'installer').intern.issPad === 'C:\\repo\\installer\\App.iss' &&
   dn.find(s => s.id === 'installer').intern.isccPad === 'C:\\Inno\\ISCC.exe')
-is('dotnet zonder .iss: geen installer-stap',
+is('dotnet zonder .iss: geen installer-stap, en dus ook geen concept/publiceren (niets om op te wachten)',
   R.bouwStappen({ type: 'dotnet', nieuw: '1.0.0', notesPad: 'x', versieBestand: 'App.csproj' }).map(s => s.id),
   ['versie', 'add', 'commit', 'tag', 'push', 'release', 'bouw'])
+t('dotnet zonder .iss: release meteen live', !R.bouwStappen({ type: 'dotnet', nieuw: '1.0.0', notesPad: 'x', versieBestand: 'App.csproj' }).find(s => s.id === 'release').cmd.includes('--draft'))
 t('dotnet: .iss zonder ISCC.exe faalt duidelijk in plaats van de stap over te slaan',
   R.bouwStappen({ type: 'dotnet', nieuw: '1.0.0', notesPad: 'x', versieBestand: 'App.csproj', issPad: 'App.iss', isccPad: null })
     .find(s => s.id === 'installer').intern.actie === 'faal')
