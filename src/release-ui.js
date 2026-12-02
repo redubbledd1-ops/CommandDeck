@@ -28,7 +28,11 @@ function sluitReleaseModal(waarde) {
 // De tekst bij een blokkade of controle uit de taalbestanden.
 const releaseBlokTekst = (b) => I18N.t('release.blok.' + b.id, b.vars || {})
 
-function toonReleaseModal(info) {
+// Blokkades die je hier meteen kunt oplossen met één druk op de knop, zonder
+// het releasevenster te moeten sluiten om eerst zelf te gaan pushen.
+const RELEASE_BLOK_PUSHBAAR = new Set(['nietGepusht', 'geenUpstream'])
+
+function toonReleaseModal(info, project) {
   return new Promise(resolve => {
     releaseKlaar = resolve
     const modal = document.getElementById('modal-release')
@@ -86,9 +90,22 @@ function toonReleaseModal(info) {
       const blok = ReleaseTools.blokkades(info, nieuw)
       const vak = document.getElementById('release-blokken')
       vak.hidden = !blok.length
-      vak.innerHTML = blok.map(b => `<div class="release-blok"><i class="ti ti-lock"></i> ${esc(releaseBlokTekst(b))}</div>`).join('')
+      vak.innerHTML = blok.map(b => `<div class="release-blok">
+          <span><i class="ti ti-lock"></i> ${esc(releaseBlokTekst(b))}</span>
+          ${RELEASE_BLOK_PUSHBAAR.has(b.id) ? `<button class="btn-ghost release-blok-push">${esc(I18N.t('release.blok.pushKnop'))}</button>` : ''}
+        </div>`).join('')
       okKnop.disabled = blok.length > 0
       okKnop.textContent = I18N.t('release.publiceer', { tag: ReleaseTools.tagNaam(nieuw) || '?' })
+      vak.querySelectorAll('.release-blok-push').forEach(knop => {
+        knop.onclick = async () => {
+          knop.disabled = true
+          knop.textContent = I18N.t('release.blok.pushBezig')
+          await schrijfGitCmd(project, 'git-push')
+          const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
+          if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
+          ververs()
+        }
+      })
     }
     body.querySelectorAll('input[name="release-soort"]').forEach(r => r.onchange = ververs)
     ververs()
@@ -127,7 +144,7 @@ async function releaseDialoog(project) {
   if (!info || !info.ok) { showToast(I18N.t('release.infoFout')); return }
   if (!info.isRepo) { showToast(I18N.t('release.blok.geenRepo')); return }
 
-  const keuze = await toonReleaseModal(info)
+  const keuze = await toonReleaseModal(info, project)
   if (!keuze) return
 
   const tag = ReleaseTools.tagNaam(keuze.nieuw)

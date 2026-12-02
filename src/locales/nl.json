@@ -1001,6 +1001,8 @@
   "release.blok.geenUpstream": "Branch {branch} volgt geen branch op GitHub. Push eerst.",
   "release.blok.fetchMislukt": "GitHub is niet bereikt. Controleer je verbinding.",
   "release.blok.nietGepusht": "{aantal} commit(s) staan nog niet op GitHub. Push eerst.",
+  "release.blok.pushKnop": "Nu pushen",
+  "release.blok.pushBezig": "Pushen…",
   "release.blok.achter": "GitHub heeft {aantal} commit(s) die je nog niet hebt. Pull eerst.",
   "release.blok.afhankelijkheden": "Niet geïnstalleerd: {lijst}. Draai eerst npm install.",
   "release.blok.ghOntbreekt": "De GitHub CLI (gh) is niet geïnstalleerd.",
