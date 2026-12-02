@@ -5437,11 +5437,14 @@ ipcMain.handle('release:run', async (_, { projectId, dir, soort, notes, bouwen }
         // een cryptische fout van een commando dat toch zou mislukken.
         sendOutput(projectId, 'err', stap.intern.bericht)
       } else if (stap.intern && stap.intern.actie === 'innoBouwEnUpload') {
-        const compileer = await execFileAsync(stap.intern.isccPad, [stap.intern.issPad], { cwd: dir, timeout: 180000 })
-        if (compileer.fout) {
-          sendOutput(projectId, 'err', `ISCC.exe mislukt: ${(compileer.stderr || compileer.fout.message || '').trim()}`)
+        // Via runCommandOnce (zoals de andere bouwstappen) in plaats van
+        // execFileAsync, die pas na afloop iets laat zien: ISCC.exe compileert
+        // en linkt zonder tussentijdse output, en dat kan 20-30+ seconden
+        // duren — zonder live output lijkt de app dan vast te lopen.
+        const compileer = await runCommandOnce({ projectId, cmd: `"${stap.intern.isccPad}" "${stap.intern.issPad}"`, cwd: dir })
+        if (compileer.code !== 0) {
+          sendOutput(projectId, 'err', 'ISCC.exe mislukt.')
         } else {
-          sendOutput(projectId, 'out', compileer.uit.trim())
           const exe = info.issUitvoerMap ? nieuwsteBestand(info.issUitvoerMap, '.exe') : null
           if (!exe) sendOutput(projectId, 'err', `Geen .exe gevonden in ${info.issUitvoerMap || '(onbekende map)'} na het compileren.`)
           else {
