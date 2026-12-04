@@ -11,6 +11,7 @@ let releaseKlaar = null
 
 function releaseToets(e) {
   if (e.key !== 'Escape') return
+  if (!document.getElementById('modal-vraag').hidden) return
   e.preventDefault()
   e.stopPropagation()
   sluitReleaseModal(null)
@@ -82,6 +83,7 @@ function toonReleaseModal(info, project) {
       <div class="release-hint release-online">${esc(I18N.t('release.online'))}</div>`
 
     knoppen.innerHTML = `<button class="btn-ghost" id="release-annuleer">${esc(I18N.t('common.cancel'))}</button>
+      <span id="release-acties"></span>
       <button class="btn-primary" id="release-ok"></button>`
     const okKnop = document.getElementById('release-ok')
 
@@ -92,32 +94,36 @@ function toonReleaseModal(info, project) {
       const vak = document.getElementById('release-blokken')
       vak.hidden = !blok.length
       vak.innerHTML = blok.map(b => `<div class="release-blok">
-          <span><i class="ti ti-lock"></i> ${esc(releaseBlokTekst(b))}</span>
-          ${RELEASE_BLOK_COMMITBAAR.has(b.id) ? `<button class="btn-ghost release-blok-commit">${esc(I18N.t('release.blok.commitKnop'))}</button>` : ''}
-          ${RELEASE_BLOK_PUSHBAAR.has(b.id) ? `<button class="btn-ghost release-blok-push">${esc(I18N.t('release.blok.pushKnop'))}</button>` : ''}
+          <i class="ti ti-lock"></i> ${esc(releaseBlokTekst(b))}
         </div>`).join('')
       okKnop.disabled = blok.length > 0
       okKnop.textContent = I18N.t('release.publiceer', { tag: ReleaseTools.tagNaam(nieuw) || '?' })
-      vak.querySelectorAll('.release-blok-commit').forEach(knop => {
-        knop.onclick = async () => {
-          knop.disabled = true
-          knop.textContent = I18N.t('release.blok.commitBezig')
-          await schrijfGitCmd(project, 'git-commit')
-          const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
-          if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
-          ververs()
-        }
-      })
-      vak.querySelectorAll('.release-blok-push').forEach(knop => {
-        knop.onclick = async () => {
-          knop.disabled = true
-          knop.textContent = I18N.t('release.blok.pushBezig')
-          await schrijfGitCmd(project, 'git-push')
-          const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
-          if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
-          ververs()
-        }
-      })
+
+      const heeftCommit = blok.some(b => RELEASE_BLOK_COMMITBAAR.has(b.id))
+      const heeftPush   = blok.some(b => RELEASE_BLOK_PUSHBAAR.has(b.id))
+      const acties = document.getElementById('release-acties')
+      acties.innerHTML =
+        (heeftCommit ? `<button class="btn-ghost" id="release-commit-knop">${esc(I18N.t('release.blok.commitKnop'))}</button>` : '') +
+        (heeftPush   ? `<button class="btn-ghost" id="release-push-knop">${esc(I18N.t('release.blok.pushKnop'))}</button>` : '')
+
+      const commitKnop = document.getElementById('release-commit-knop')
+      if (commitKnop) commitKnop.onclick = async () => {
+        commitKnop.disabled = true
+        commitKnop.textContent = I18N.t('release.blok.commitBezig')
+        await schrijfGitCmd(project, 'git-commit')
+        const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
+        if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
+        ververs()
+      }
+      const pushKnop = document.getElementById('release-push-knop')
+      if (pushKnop) pushKnop.onclick = async () => {
+        pushKnop.disabled = true
+        pushKnop.textContent = I18N.t('release.blok.pushBezig')
+        await schrijfGitCmd(project, 'git-push')
+        const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
+        if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
+        ververs()
+      }
     }
     body.querySelectorAll('input[name="release-soort"]').forEach(r => r.onchange = ververs)
     ververs()
