@@ -1,6 +1,6 @@
 {
   "name": "commanddeck",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "description": "CommandDeck — Flutter & terminal command launcher",
   "author": "CommandDeck",
   "main": "src/main.js",
