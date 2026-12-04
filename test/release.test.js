@@ -159,9 +159,9 @@ is('tip bij onbekende stap', R.afmaakTip(el, 'bestaatniet'), '')
 // Een release zonder bestanden blokkeert de update-melding van iedereen
 t('mislukt bouwen: terug naar concept', R.TERUG_NAAR_CONCEPT.includes('bouw') && R.TERUG_NAAR_CONCEPT.includes('controle'))
 t('maar niet als de release zelf al mislukt', !R.TERUG_NAAR_CONCEPT.includes('release') && !R.TERUG_NAAR_CONCEPT.includes('push'))
-is('concept-commando', R.conceptCommando('v1.0.14'), 'gh release edit v1.0.14 --draft')
+is('verwijder-commando', R.verwijderCommando('v1.0.14'), 'gh release delete v1.0.14 --yes')
 is('publiceer-commando', R.publiceerCommando('v1.0.14'), 'gh release edit v1.0.14 --draft=false --latest')
-t('tip bij mislukt bouwen zegt hoe je publiceert', R.afmaakTip(el, 'bouw').includes('gh release edit v1.0.13 --draft=false --latest') && R.afmaakTip(el, 'bouw').includes('concept'))
+t('tip bij mislukt bouwen zegt dat release verwijderd is', R.afmaakTip(el, 'bouw').includes('verwijderd') && R.afmaakTip(el, 'bouw').includes('v1.0.13'))
 t('controle van latest.yml hoort bij electron', el.find(s => s.id === 'controle').intern.verwacht[0] === 'latest.yml')
 t('flutter heeft geen latest.yml-controle', !fl.some(s => s.id === 'controle'))
 

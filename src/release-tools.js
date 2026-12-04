@@ -300,7 +300,7 @@
     // Voor dotnet zonder .iss is er geen enkele uploadstap (zie onder), dus
     // daar zou concept+publiceren alleen een lege release blijvend verbergen.
     const heeftNaBouwFase = bouwen && (type === 'electron' || type === 'flutter' || (type === 'dotnet' && !!issPad))
-    stappen.push({ id: 'release', label: `GitHub Release ${tag} aanmaken${heeftNaBouwFase ? ' (als concept)' : ''}`, tokenNodig: true,
+    stappen.push({ id: 'release', label: `GitHub Release ${tag} aanmaken`, tokenNodig: true,
       cmd: `gh release create ${tag} --verify-tag --title "${kaal}" --notes-file "${notesPad}"${heeftNaBouwFase ? ' --draft' : ''}` })
 
     if (bouwen && type === 'electron') {
@@ -345,7 +345,7 @@
   // ook niet voor de vorige, wel complete versie. Mislukt het bouwen of
   // uploaden, dan gaat de release terug naar concept (onzichtbaar voor de
   // updater) tot hij compleet is.
-  const conceptCommando = (tag) => `gh release edit ${tag} --draft`
+  const verwijderCommando = (tag) => `gh release delete ${tag} --yes`
   const publiceerCommando = (tag) => `gh release edit ${tag} --draft=false --latest`
   const TERUG_NAAR_CONCEPT = ['bouw', 'upload', 'controle', 'installer']
 
@@ -365,8 +365,7 @@
     }
     if (TERUG_NAAR_CONCEPT.includes(stap.id)) {
       const bouw = lijst.find(s => s.id === 'bouw')
-      return `${tagTekst} staat als concept op GitHub: onzichtbaar voor je gebruikers, zodat hun update-melding van de vorige versie blijft werken. `
-        + `Los het probleem op, bouw en upload opnieuw${bouw && bouw.cmd ? ` (${bouw.cmd})` : ''} en publiceer daarna met: ${publiceerCommando(tagTekst)}`
+      return `Release ${tagTekst} is verwijderd van GitHub. Los het probleem op en start de release opnieuw${bouw && bouw.cmd ? ` (${bouw.cmd})` : ''}.`
     }
     if (naPush) {
       return `${tagTekst} staat al op GitHub. Los het probleem op en draai de stap zelf opnieuw: ${stap.cmd}`
@@ -381,6 +380,6 @@
     isRuis, changelogConcept,
     githubRepoUitUrl, electronGereedheid, updatesMogelijk,
     blokkades, bouwStappen, afmaakTip,
-    conceptCommando, publiceerCommando, TERUG_NAAR_CONCEPT,
+    verwijderCommando, publiceerCommando, TERUG_NAAR_CONCEPT,
   }
 })

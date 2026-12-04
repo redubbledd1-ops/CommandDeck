@@ -114,19 +114,19 @@ const namenOp = () => probeer(() => gh(['release', 'view', tag, '--json', 'asset
 
 if (r.status !== 0) {
   try {
-    gh(['release', 'edit', tag, '--draft'])
-    console.error(`\nBouwen of uploaden mislukt. ${tag} staat nu als concept op GitHub, zodat de update-melding van de vorige versie blijft werken.\nLos het probleem op en draai "npm run release" om dezelfde versie af te maken.\n`)
+    gh(['release', 'delete', tag, '--yes'])
+    console.error(`\nBouwen of uploaden mislukt. ${tag} is verwijderd van GitHub.\nLos het probleem op en start de release opnieuw.\n`)
   } catch {
-    console.error(`\nBouwen of uploaden mislukt, en ${tag} kon niet terug naar concept. Doe dat zelf:\n  gh release edit ${tag} --draft\n`)
+    console.error(`\nBouwen of uploaden mislukt, en ${tag} kon niet verwijderd worden. Verwijder hem zelf:\n  gh release delete ${tag} --yes\n`)
   }
   process.exit(r.status ?? 1)
 }
 
 if (!namenOp().includes('latest.yml')) {
-  probeer(() => gh(['release', 'edit', tag, '--draft']))
-  stop(`latest.yml staat niet op ${tag}, dus geen enkele app zou de update zien. De release staat als concept; draai "npm run release" opnieuw.`)
+  probeer(() => gh(['release', 'delete', tag, '--yes']))
+  stop(`latest.yml staat niet op ${tag}. Release verwijderd. Start de release opnieuw.`)
 }
-// Stond hij als concept (na een eerdere mislukte poging), dan nu publiceren.
+// Stond hij nog als concept (tijdelijk beschermd tijdens upload), dan nu publiceren.
 if (probeer(() => gh(['release', 'view', tag, '--json', 'isDraft', '-q', '.isDraft'])) === 'true') {
   gh(['release', 'edit', tag, '--draft=false', '--latest'])
   console.log(`${tag} is gepubliceerd.`)

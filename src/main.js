@@ -5492,16 +5492,16 @@ ipcMain.handle('release:run', async (_, { projectId, dir, soort, notes, bouwen }
         sendOutput(projectId, 'err', `✗ Release afgebroken bij: ${stap.label}`)
         // Een release zonder bestanden zou de update-melding van iedereen
         // blokkeren; terug naar concept tot hij compleet is.
-        let naarConcept = false
+        let verwijderd = false
         if (ReleaseTools.TERUG_NAAR_CONCEPT.includes(stap.id)) {
-          const dr = await runCommandOnce({ projectId, cmd: ReleaseTools.conceptCommando(tag), cwd: dir, extraEnv: { GH_TOKEN: token } })
-          naarConcept = dr.code === 0
-          if (!naarConcept) sendOutput(projectId, 'err', `Zet ${tag} zelf terug naar concept (gh release edit ${tag} --draft): hij staat nu zonder bestanden online en blokkeert update-meldingen.`)
+          const dr = await runCommandOnce({ projectId, cmd: ReleaseTools.verwijderCommando(tag), cwd: dir, extraEnv: { GH_TOKEN: token } })
+          verwijderd = dr.code === 0
+          if (!verwijderd) sendOutput(projectId, 'err', `Kon ${tag} niet verwijderen van GitHub. Verwijder hem zelf: gh release delete ${tag} --yes`)
         }
-        const tip = naarConcept || !ReleaseTools.TERUG_NAAR_CONCEPT.includes(stap.id) ? ReleaseTools.afmaakTip(stappen, stap.id) : ''
+        const tip = verwijderd || !ReleaseTools.TERUG_NAAR_CONCEPT.includes(stap.id) ? ReleaseTools.afmaakTip(stappen, stap.id) : ''
         if (tip) sendOutput(projectId, 'warn', tip)
         sendOutput(projectId, 'sep', '')
-        return { ok: false, reden: 'stap', stap: stap.id, label: stap.label, tip, tag, naarConcept }
+        return { ok: false, reden: 'stap', stap: stap.id, label: stap.label, tip, tag, verwijderd }
       }
     }
     const url = info.remote ? `https://github.com/${info.remote.owner}/${info.remote.repo}/releases/tag/${tag}` : ''
