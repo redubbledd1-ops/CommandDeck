@@ -15445,11 +15445,25 @@ async function startPtySessie(termId, cmd, cwd, shell) {
   try {
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
-      if (!e.ctrlKey || !e.shiftKey || (e.key || '').toLowerCase() !== 'q') return true
-      e.preventDefault()
-      stopPtySessie(termId)
-      appendLine('ok', '✓ ' + I18N.t('term.ptyClosedByShortcut', { name: ptyNaam(cmd) }))
-      return false
+      if (e.ctrlKey && e.shiftKey) {
+        const k = (e.key || '').toLowerCase()
+        if (k === 'q') {
+          e.preventDefault()
+          stopPtySessie(termId)
+          appendLine('ok', '✓ ' + I18N.t('term.ptyClosedByShortcut', { name: ptyNaam(cmd) }))
+          return false
+        }
+        if (k === 'c') {
+          const sel = term.getSelection()
+          if (sel) navigator.clipboard.writeText(sel).catch(() => {})
+          return false
+        }
+        if (k === 'v') {
+          navigator.clipboard.readText().then(t => { if (t) term.paste(t) }).catch(() => {})
+          return false
+        }
+      }
+      return true
     })
   } catch {}
 

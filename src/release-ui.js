@@ -31,6 +31,7 @@ const releaseBlokTekst = (b) => I18N.t('release.blok.' + b.id, b.vars || {})
 // Blokkades die je hier meteen kunt oplossen met één druk op de knop, zonder
 // het releasevenster te moeten sluiten om eerst zelf te gaan pushen.
 const RELEASE_BLOK_PUSHBAAR = new Set(['nietGepusht', 'geenUpstream'])
+const RELEASE_BLOK_COMMITBAAR = new Set(['vuil'])
 
 function toonReleaseModal(info, project) {
   return new Promise(resolve => {
@@ -92,10 +93,21 @@ function toonReleaseModal(info, project) {
       vak.hidden = !blok.length
       vak.innerHTML = blok.map(b => `<div class="release-blok">
           <span><i class="ti ti-lock"></i> ${esc(releaseBlokTekst(b))}</span>
+          ${RELEASE_BLOK_COMMITBAAR.has(b.id) ? `<button class="btn-ghost release-blok-commit">${esc(I18N.t('release.blok.commitKnop'))}</button>` : ''}
           ${RELEASE_BLOK_PUSHBAAR.has(b.id) ? `<button class="btn-ghost release-blok-push">${esc(I18N.t('release.blok.pushKnop'))}</button>` : ''}
         </div>`).join('')
       okKnop.disabled = blok.length > 0
       okKnop.textContent = I18N.t('release.publiceer', { tag: ReleaseTools.tagNaam(nieuw) || '?' })
+      vak.querySelectorAll('.release-blok-commit').forEach(knop => {
+        knop.onclick = async () => {
+          knop.disabled = true
+          knop.textContent = I18N.t('release.blok.commitBezig')
+          await schrijfGitCmd(project, 'git-commit')
+          const verseInfo = await window.api.releaseInfo({ dir: actieveLocPad(project) })
+          if (verseInfo && verseInfo.ok) Object.assign(info, verseInfo)
+          ververs()
+        }
+      })
       vak.querySelectorAll('.release-blok-push').forEach(knop => {
         knop.onclick = async () => {
           knop.disabled = true

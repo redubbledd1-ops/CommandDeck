@@ -1001,6 +1001,8 @@
   "release.blok.geenUpstream": "Branch {branch} doesn’t track a branch on GitHub. Push first.",
   "release.blok.fetchMislukt": "Couldn’t reach GitHub. Check your connection.",
   "release.blok.nietGepusht": "{aantal} commit(s) aren’t on GitHub yet. Push first.",
+  "release.blok.commitKnop": "Commit now",
+  "release.blok.commitBezig": "Committing…",
   "release.blok.pushKnop": "Push now",
   "release.blok.pushBezig": "Pushing…",
   "release.blok.achter": "GitHub has {aantal} commit(s) you don’t have yet. Pull first.",

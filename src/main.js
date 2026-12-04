@@ -111,7 +111,20 @@ function createWindow() {
   })
   try {
     const { Menu } = require('electron')
-    if (Menu && typeof Menu.setApplicationMenu === 'function') Menu.setApplicationMenu(null)
+    if (Menu && typeof Menu.setApplicationMenu === 'function') {
+      // Keep a minimal Edit menu so Ctrl+C/V/X/Z/A work in all renderer inputs.
+      // Without this, Electron on Windows drops those shortcuts when no app menu exists.
+      // We hide the menu bar visually so the UI is unchanged.
+      const menu = Menu.buildFromTemplate([
+        { label: 'Edit', submenu: [
+          { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+          { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+          { role: 'selectAll' },
+        ]},
+      ])
+      Menu.setApplicationMenu(menu)
+      win.setMenuBarVisibility(false)
+    }
   } catch {}
   win.loadFile(path.join(__dirname, 'index.html'))
   // Pas zoeken naar een update als het venster er staat; de start zelf merkt er niets van.
