@@ -1320,6 +1320,9 @@ body.bezig-hoogte * { cursor: ns-resize !important; user-select: none; }
 .btn-primary:hover { background: rgba(84,200,232,0.2); }
 .btn-danger { padding: 7px 18px; border: 1px solid rgba(248,113,113,0.4); border-radius: var(--radius); background: var(--red-d); color: var(--red); cursor: pointer; font-size: 13px; font-weight: 500; transition: all 0.12s; }
 .btn-danger:hover { background: rgba(248,113,113,0.22); }
+.btn-warn { padding: 7px 18px; border: 1px solid rgba(251,191,36,0.4); border-radius: var(--radius); background: var(--amber-d); color: var(--amber); cursor: pointer; font-size: 13px; font-weight: 500; transition: all 0.12s; }
+.btn-warn:hover { background: rgba(251,191,36,0.22); }
+.btn-warn:disabled { opacity: 0.5; cursor: not-allowed; }
 .del-msg { font-size: 13px; color: var(--muted2); line-height: 1.6; margin-bottom: 4px; }
 .del-msg[hidden] { display: none; }
 .del-msg strong { color: var(--text); }

@@ -103,8 +103,8 @@ function toonReleaseModal(info, project) {
       const heeftPush   = blok.some(b => RELEASE_BLOK_PUSHBAAR.has(b.id))
       const acties = document.getElementById('release-acties')
       acties.innerHTML =
-        (heeftCommit ? `<button class="btn-ghost" id="release-commit-knop">${esc(I18N.t('release.blok.commitKnop'))}</button>` : '') +
-        (heeftPush   ? `<button class="btn-ghost" id="release-push-knop">${esc(I18N.t('release.blok.pushKnop'))}</button>` : '')
+        (heeftCommit ? `<button class="btn-warn" id="release-commit-knop">${esc(I18N.t('release.blok.commitKnop'))}</button>` : '') +
+        (heeftPush   ? `<button class="btn-warn" id="release-push-knop">${esc(I18N.t('release.blok.pushKnop'))}</button>` : '')
 
       const commitKnop = document.getElementById('release-commit-knop')
       if (commitKnop) commitKnop.onclick = async () => {
