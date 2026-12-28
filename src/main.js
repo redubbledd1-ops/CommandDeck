@@ -2198,6 +2198,25 @@ ipcMain.handle('git:remoteCheck', async (_, dir) => {
   return { ok: uitslag.ok, reden: uitslag.reden, leeg: !!uitslag.leeg, remote, url }
 })
 
+// De hoofdtak van een repo op afstand, zonder dat er hier al een repo hoeft te
+// zijn (een gedownloade map heeft er nog geen). Leeg = repo is leeg of niet te
+// bereiken; ok:false alleen als git zelf niet draaide.
+ipcMain.handle('git:remoteHoofdtak', async (_, { dir, url } = {}) => {
+  if (!padToegestaan(dir) || !dir || !fs.existsSync(dir)) return { ok: false, tak: '' }
+  const schoon = GitTools.normaliseerRepoUrl(url)
+  if (!schoon) return { ok: false, tak: '' }
+  try {
+    const uit = await new Promise((resolve, reject) => {
+      execFile('git', ['ls-remote', '--symref', '--', schoon, 'HEAD'], {
+        cwd: dir, encoding: 'utf8', timeout: 20000, windowsHide: true, env: childEnv(),
+      }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+    })
+    return { ok: true, tak: GitTools.hoofdtakUitLsRemote(uit) }
+  } catch {
+    return { ok: false, tak: '' }
+  }
+})
+
 // ── .gitignore ───────────────────────────────────────────────────────────────
 // Wat er in deze map ligt bepaalt wat erin moet. We kijken alleen naar de
 // bovenste laag: dieper zoeken kost tijd en zegt niets extra's.

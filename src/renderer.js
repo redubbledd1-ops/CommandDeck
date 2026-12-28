@@ -18534,9 +18534,18 @@ async function maakKoppelingAf(project, pad, staat, oud) {
         { label: I18N.t('common.cancel'), waarde: '' },
         { label: I18N.t('git.oudeKopie.losmaken'), waarde: 'los', soort: 'gevaar' },
         { label: I18N.t('git.oudeKopie.alsNieuw'), waarde: 'nieuw' },
+        // Losse geschiedenis is bijna altijd een download met een eigen eerste
+        // commit erop. Overnemen is dan de enige knop die echt werkt.
+        ...(oud.soort === 'geschiedenis-los'
+          ? [{ label: I18N.t('git.overnemen.ok'), waarde: 'over', soort: 'primair' }] : []),
       ],
     })
     if (!keuze) return
+    if (keuze === 'over') {
+      await overnemenVanGithub(project, pad, staat,
+        { url: staat.remoteUrl, standaardBranch: doel, naam: GitTools.repoNaamUitUrl(staat.remoteUrl) })
+      return
+    }
     if (keuze === 'los') {
       const ja = await vraagJaNee(I18N.t('git.oudeKopie.losmakenTitel'),
         I18N.t('git.oudeKopie.losmakenTekst', { remote }), I18N.t('git.oudeKopie.losmaken'), 'gevaar')
@@ -18694,6 +18703,10 @@ async function koppelGithub(project) {
       }
       // 'hier': door naar dezelfde init als op een lokale schijf.
     } else {
+      // Eerst: is dit een download van iets dat al op GitHub staat? Dan geen
+      // init + eigen commit, want die push wordt gegarandeerd geweigerd.
+      const soort = await vraagDownloadOfNieuw(project, pad, staat, ghKlaar)
+      if (soort !== 'nieuw') return
       const ja = await vraagJaNee(I18N.t('git.link.initTitle'), I18N.t('git.link.initText'), I18N.t('git.link.initOk'))
       if (!ja) return
     }
@@ -18706,6 +18719,10 @@ async function koppelGithub(project) {
   }
 
   if (stap === GitTools.KOPPEL_COMMIT) {
+    // Init is al gedaan maar er is nog niets vastgelegd: het moment om een
+    // download alsnog aan zijn bestaande repo te hangen.
+    const soort = await vraagDownloadOfNieuw(project, pad, staat, ghKlaar)
+    if (soort !== 'nieuw') return
     // Zonder .gitignore loopt die eerste commit stuk op de bouwmappen. Dus
     // eerst dat, dan pas "leg iets vast".
     if (staat.gitignore === false) await regelGitignore(project)
@@ -18801,12 +18818,18 @@ async function koppelGithub(project) {
   const url = GitTools.normaliseerRepoUrl(ruw)
   if (!url) { await meldKort(I18N.t('git.link.urlBadTitle'), I18N.t('git.link.urlBadText')); return }
 
+  pushGeweigerdKlacht = false
   const urlUit = await executeCmd(project, GitTools.koppelCommando(GitTools.KOPPEL_URL, {
     url, branch: staat.branch || 'main',
   }), 'git-koppelen')
   // Best-effort: als jij de repo net zelf aanmaakte op github.com, bescherm
   // hem ook. Bij andermans repo faalt dit stil (geen admin).
   if (urlUit && urlUit.success) await beschermMainNaAanmaken(pad)
+  else if (pushGeweigerdKlacht) {
+    pushGeweigerdKlacht = false
+    await biedOvernemenNaWeigering(project, pad, { url, naam: GitTools.repoNaamUitUrl(url) })
+    return
+  }
   await controleerKoppeling(pad, true)
   await ververesGitStaat(project, true)
   neemNaamNaGitKoppelen(project, GitTools.repoNaamUitUrl(url))
@@ -19051,9 +19074,9 @@ async function koppelAanBestaandeRepo(project, pad, staat, repo) {
       }
     } else {
       // Local heeft commits maar geen gedeelde geschiedenis met de remote.
-      // Gebruiker moet zelf samenvoegen.
-      await meldKort(I18N.t('git.link.geweigerdTitle'),
-        I18N.t('git.link.geweigerdText', { naam: repo.volledig || repo.naam }))
+      // Bijna altijd een download met een eigen eerste commit erop.
+      await biedOvernemenNaWeigering(project, pad, repo)
+      return 'klaar'
     }
   }
   await controleerKoppeling(pad, true)
@@ -19061,6 +19084,125 @@ async function koppelAanBestaandeRepo(project, pad, staat, repo) {
   neemNaamNaGitKoppelen(project, repo.naam)
   renderMain()
   return 'klaar'
+}
+
+// ── Een download aan zijn repo hangen ────────────────────────────────────────
+// Een ZIP van GitHub heeft de bestanden maar niet de geschiedenis. Init plus een
+// eerste commit geeft dan een tweede, losse geschiedenis, en elke push daarna
+// wordt geweigerd. Hier nemen we de geschiedenis van GitHub over; je bestanden
+// blijven staan en wat afwijkt zie je als wijzigingen.
+//
+// `repo` mag leeg zijn: dan vragen we het adres. Geeft 'klaar', 'leeg' (repo
+// op GitHub heeft nog niets, gewoon de normale weg nemen) of 'gestopt'.
+async function overnemenVanGithub(project, pad, staat, repo) {
+  let url = repo && repo.url
+  if (!url) {
+    const ruw = await vraagTekst({
+      titel: I18N.t('git.overnemen.urlTitel'),
+      tekst: I18N.t('git.overnemen.urlTekst'),
+      placeholder: 'https://github.com/gebruiker/repo.git',
+      okLabel: I18N.t('git.overnemen.ok'),
+    })
+    if (!ruw) return 'gestopt'
+    url = GitTools.normaliseerRepoUrl(ruw)
+    if (!url) { await meldKort(I18N.t('git.link.urlBadTitle'), I18N.t('git.link.urlBadText')); return 'gestopt' }
+  }
+
+  // De hoofdtak van GitHub, niet die van hier: daar moet de branch naar wijzen.
+  let tak = (repo && repo.standaardBranch) || ''
+  if (!tak) {
+    showToast(I18N.t('git.link.checkBezig'))
+    const r = await window.api.gitRemoteHoofdtak({ dir: pad, url }).catch(() => null)
+    if (!r || !r.ok) {
+      await meldKort(I18N.t('git.overnemen.nietBereikbaarTitel'), I18N.t('git.overnemen.nietBereikbaarTekst', { url }))
+      return 'gestopt'
+    }
+    tak = r.tak
+  }
+  if (!tak) return 'leeg'
+
+  const stempel = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+  const cmd = GitTools.overnemenCommando(url, {
+    isRepo: !!staat.isRepo,
+    commits: !!staat.commits,
+    branch: staat.branch || '',
+    standaardBranch: tak,
+    heeftRemote: !!staat.heeftRemote,
+    remote: (staat.heeftRemote && staat.remote) || 'origin',
+    reserve: 'voor-overnemen-' + stempel,
+  })
+  if (!cmd) { await meldKort(I18N.t('git.link.urlBadTitle'), I18N.t('git.link.urlBadText')); return 'gestopt' }
+
+  const uit = await executeCmd(project, cmd, 'git-koppelen')
+  if (uit && uit.success) {
+    // Zichtbaar in de terminal: dit is precies wat je download anders heeft.
+    await executeCmd(project, 'git status --short', 'git-koppelen')
+    await meldKort(I18N.t('git.overnemen.klaarTitel'),
+      I18N.t(staat.commits ? 'git.overnemen.klaarReserve' : 'git.overnemen.klaarTekst',
+        { tak, reserve: 'voor-overnemen-' + stempel }))
+  }
+  await controleerKoppeling(pad, true)
+  await ververesGitStaat(project, true)
+  neemNaamNaGitKoppelen(project, (repo && repo.naam) || GitTools.repoNaamUitUrl(url))
+  renderMain()
+  return 'klaar'
+}
+
+// De push is geweigerd omdat hier een andere geschiedenis staat dan op GitHub.
+// Bied de overname aan; je eigen commits gaan naar een reservebranch.
+async function biedOvernemenNaWeigering(project, pad, repo) {
+  const naam = repo.volledig || repo.naam || repo.url
+  const keus = await vraagKeuze({
+    titel: I18N.t('git.link.geweigerdTitle'),
+    tekst: I18N.t('git.overnemen.naWeigering', { naam }),
+    knoppen: [
+      { label: I18N.t('git.overnemen.zelf'), waarde: '' },
+      { label: I18N.t('git.overnemen.ok'), waarde: 'over', soort: 'primair' },
+    ],
+  })
+  if (keus !== 'over') {
+    await controleerKoppeling(pad, true)
+    await ververesGitStaat(project, true)
+    renderMain()
+    return
+  }
+  // Vers ophalen: de remote is net toegevoegd en dat moet de opdracht weten
+  // (set-url in plaats van add).
+  const staat = (await ververesGitStaat(project, true)) || {}
+  await overnemenVanGithub(project, pad, staat, repo)
+}
+
+// Voor een map zonder geschiedenis: is dit een nieuw project, of een download
+// van iets dat al op GitHub staat? Staat er een repo met dezelfde naam op je
+// account, dan raden we dat vast. Geeft 'nieuw', 'klaar' of 'gestopt'.
+async function vraagDownloadOfNieuw(project, pad, staat, ghKlaar) {
+  let gevonden = null
+  if (ghKlaar === true) {
+    showToast(I18N.t('git.link.checkBezig'))
+    gevonden = await zoekGhRepoOpNaam(GitTools.veiligeRepoNaam(project.name))
+  }
+  const keus = await vraagKeuze({
+    titel: I18N.t('git.overnemen.vraagTitel'),
+    tekst: gevonden
+      ? I18N.t('git.overnemen.vraagGevonden', { naam: gevonden.volledig || gevonden.naam })
+      : I18N.t('git.overnemen.vraagTekst'),
+    knoppen: [
+      { label: I18N.t('common.cancel'), waarde: '' },
+      { label: I18N.t('git.overnemen.nieuw'), waarde: 'nieuw', soort: gevonden ? '' : 'primair' },
+      { label: I18N.t(gevonden ? 'git.overnemen.dezeOk' : 'git.overnemen.staatAl'),
+        waarde: 'over', soort: gevonden ? 'primair' : '' },
+    ],
+  })
+  if (!keus) return 'gestopt'
+  if (keus === 'nieuw') return 'nieuw'
+  const uitkomst = await overnemenVanGithub(project, pad, staat, gevonden)
+  if (uitkomst === 'leeg') {
+    // Lege repo: er is niets over te nemen, dus de gewone weg (init, commit,
+    // push) is hier precies goed.
+    await meldKort(I18N.t('git.overnemen.leegTitel'), I18N.t('git.overnemen.leegTekst'))
+    return 'nieuw'
+  }
+  return uitkomst
 }
 
 // Na een verse GitHub-repo: default branch beschermen (geen force-push, geen

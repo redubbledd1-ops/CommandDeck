@@ -134,6 +134,33 @@ t('ook aan de samenvatting van git',
   G.pushGeweigerdFout('error: failed to push some refs\nhint: Updates were rejected because'))
 t('een gelukte push niet', !G.pushGeweigerdFout('To github.com:ik/b.git\n * [new branch] main -> main'))
 
+// ── een download overnemen ───────────────────────────────────────────────────
+// Een ZIP van GitHub heeft geen geschiedenis. Init + eigen commit gaf telkens
+// een geweigerde push; overnemen zet de branch op die van GitHub en laat de
+// bestanden staan (reset zonder --hard).
+t('overnemen in een map zonder repo',
+  G.overnemenCommando('https://github.com/ik/b.git', { isRepo: false, standaardBranch: 'main' })
+  === 'git init -b main && git config core.longpaths true && git remote add origin https://github.com/ik/b.git'
+    + ' && git fetch origin && git reset origin/main && git branch -u origin/main')
+t('overnemen neemt de hoofdtak van GitHub',
+  G.overnemenCommando('ik/b', { isRepo: false, standaardBranch: 'master' }).startsWith('git init -b master'))
+t('eigen commits gaan eerst naar een reservebranch',
+  G.overnemenCommando('https://github.com/ik/b.git', {
+    isRepo: true, commits: true, branch: 'main', standaardBranch: 'main', heeftRemote: true, reserve: 'voor-overnemen-1',
+  }) === 'git branch voor-overnemen-1 && git remote set-url origin https://github.com/ik/b.git'
+    + ' && git fetch origin && git reset origin/main && git branch -u origin/main')
+t('master hier, main daar: eerst hernoemen',
+  G.overnemenCommando('ik/b', { isRepo: true, commits: true, branch: 'master', standaardBranch: 'main' })
+    .includes('git branch -m master main'))
+t('zonder commits valt er niets te hernoemen: symbolic-ref',
+  G.overnemenCommando('ik/b', { isRepo: true, commits: false, branch: 'master', standaardBranch: 'main' })
+    .includes('git symbolic-ref HEAD refs/heads/main'))
+t('overnemen gooit nooit iets weg', !/--hard|clean|--force|-f\b/.test(
+  G.overnemenCommando('ik/b', { isRepo: true, commits: true, branch: 'main', standaardBranch: 'main' })))
+t('overnemen zonder adres geeft niets', G.overnemenCommando('', {}) === null)
+t('hoofdtak uit ls-remote', G.hoofdtakUitLsRemote('ref: refs/heads/main\tHEAD\n848d24b\tHEAD\n') === 'main')
+t('hoofdtak: lege repo', G.hoofdtakUitLsRemote('') === '')
+
 // ── te groot voor GitHub ─────────────────────────────────────────────────────
 // Boven de 100 MB weigert GitHub de push met een hook aan hun kant: hier lukte
 // de commit, daar niet. Het bestand weggooien helpt dan niet meer, want het

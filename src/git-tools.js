@@ -1460,6 +1460,57 @@
     return delen.join(' && ')
   }
 
+  // ── Een download overnemen ──────────────────────────────────────────────────
+  // Een ZIP van GitHub heeft de bestanden maar niet de geschiedenis. Doe je daar
+  // `git init` en een eerste commit, dan heb je een tweede, losse geschiedenis
+  // naast die van GitHub, en weigert elke push ("fetch first"). Dat gebeurde
+  // bij elk gedownload project.
+  //
+  // In plaats daarvan nemen we de geschiedenis van GitHub over en laten we je
+  // bestanden staan: `git reset` zonder --hard zet alleen de branch en de index
+  // goed. Wat de download anders heeft dan GitHub zie je daarna als gewone
+  // wijzigingen. Er wordt niets in je map overschreven of weggegooid.
+  //
+  // Had de map al eigen commits (de mislukte poging van eerder), dan komt daar
+  // eerst een reservebranch op. Die commits zijn dan nog terug te vinden.
+  function overnemenCommando(url, opties = {}) {
+    const schoon = normaliseerRepoUrl(url)
+    if (!schoon) return null
+    const remote = opties.remote || 'origin'
+    const daar = veiligeBranchNaam(opties.standaardBranch || '') || 'main'
+    const hier = veiligeBranchNaam(opties.branch || '') || ''
+    const delen = []
+    if (!opties.isRepo) {
+      delen.push(`git init -b ${daar}`, 'git config core.longpaths true')
+    } else {
+      if (opties.commits) {
+        const reserve = veiligeBranchNaam(opties.reserve || '') || 'voor-overnemen'
+        delen.push(`git branch ${reserve}`)
+      }
+      // Lokaal heet de tak anders dan op GitHub: hernoemen, anders komt er
+      // een tweede hoofdtak naast. Zonder commits kan `branch -m` niet (er is
+      // nog niets om te hernoemen), daar doet `symbolic-ref` hetzelfde.
+      if (hier && hier !== daar) {
+        delen.push(opties.commits
+          ? `git branch -m ${hier} ${daar}`
+          : `git symbolic-ref HEAD refs/heads/${daar}`)
+      }
+    }
+    delen.push(`git remote ${opties.heeftRemote ? 'set-url' : 'add'} ${remote} ${schoon}`)
+    delen.push(`git fetch ${remote}`)
+    delen.push(`git reset ${remote}/${daar}`)
+    delen.push(`git branch -u ${remote}/${daar}`)
+    return delen.join(' && ')
+  }
+
+  // De hoofdtak van een repo uit `git ls-remote --symref <url> HEAD`:
+  //   ref: refs/heads/main\tHEAD
+  // Een lege repo geeft niets terug; dan is er ook niets over te nemen.
+  function hoofdtakUitLsRemote(tekst) {
+    const m = String(tekst || '').match(/^ref:\s*refs\/heads\/(\S+)\s+HEAD/m)
+    return m ? m[1] : ''
+  }
+
   // De push liep stuk omdat er aan de andere kant iets staat wat hier niet in
   // de geschiedenis zit: een README die bij het aanmaken meekwam, of het werk
   // van een andere pc. Git zegt dat in het Engels, met vaste zinnen.
@@ -2495,6 +2546,7 @@
     zelfdeGitWeergave,
     koppelStap, koppelCommando, veiligeRepoNaam, normaliseerRepoUrl,
     repoNaamBezetFout, zoekRepoOpNaam, koppelBestaandeCommando, pushGeweigerdFout,
+    overnemenCommando, hoofdtakUitLsRemote,
     grootBestandFout, grooteBlobs, GITHUB_MAX_BYTES, herbouwCommando, negeerRegelVoor,
     bareInitCommando, bareCloneCommando, joinPad, cmdPad,
     repoNaamUitUrl, cloneDoelPad, cloneOuderPad, cloneCommando, projectMapPad,

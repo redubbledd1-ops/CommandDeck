@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('api', {
   gitIgnoreVoorstel:(p)  => ipcRenderer.invoke('git:gitignoreVoorstel', p),
   gitIgnoreSchrijf: (o)  => ipcRenderer.invoke('git:gitignoreSchrijf', o),
   gitHistOpzij:    (o)  => ipcRenderer.invoke('git:histOpzij', o || {}),
+  gitRemoteHoofdtak: (o) => ipcRenderer.invoke('git:remoteHoofdtak', o || {}),
   gitGrootInGeschiedenis: (o) => ipcRenderer.invoke('git:grootInGeschiedenis', o || {}),
   gitGhLogin:    (o)     => ipcRenderer.invoke('git:ghLogin', o || {}),
   // Vroeger kwam hier alleen de code binnen. Nu een object met code én adres,
